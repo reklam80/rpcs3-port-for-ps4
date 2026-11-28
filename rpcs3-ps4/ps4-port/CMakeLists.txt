@@ -61,6 +61,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # inline atomic exchanges instead of importing a missing host libatomic call.
 add_compile_options(-mcx16)
 
+# ps4/safety (2026-11): the PS3 disc in the drive (read through the console's FTP server) is compiled out unless
+# enabled here. Set for every target, so that all translation units agree (util/ps4_disc_stream.hpp).
+option(RPCS3_PS4_DISC_IO "PS3 disc I/O through the console's FTP server" OFF)
+add_compile_definitions(RPCS3_PS4_DISC_IO=$<BOOL:${RPCS3_PS4_DISC_IO}>)
+
 add_library(rpcs3_ps4_crypto STATIC
     ../rpcs3/Crypto/aes.cpp
     ../rpcs3/Crypto/aesni.cpp

@@ -64,6 +64,8 @@ inline constexpr std::array<std::string_view, 4> drive_nodes{"/dev/cd0", "/dev/c
 // Exact names only: no prefix or pattern match, so no other device can ever pass as the drive.
 inline bool allowed_node(std::string_view path) noexcept
 {
+    // Modified 2026-11 (ps4/safety): disc I/O off, no node counts as a drive
+    if constexpr (!disc_stream::disc_io_enabled) return false;
     return std::find(drive_nodes.begin(), drive_nodes.end(), path) != drive_nodes.end();
 }
 

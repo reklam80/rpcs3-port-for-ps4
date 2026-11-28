@@ -2665,6 +2665,13 @@ namespace
         s_disc_resume_due = false;
         s_disc_running_since = 0;
         s_disc_repauses = 0;
+        // Modified 2026-11 (ps4/safety): disc I/O off, a running game is never watched for its disc. The check before a
+        // boot is unchanged: a game bound to a disc still needs it.
+        if constexpr (!utils::ps4::disc_stream::disc_io_enabled)
+        {
+            s_disc_watch.stop("disc I/O disabled at build time");
+            return;
+        }
         if (utils::ps4::file_kind(path) != utils::ps4::game_kind::iso)
         {
             s_disc_watch.stop("another boot");

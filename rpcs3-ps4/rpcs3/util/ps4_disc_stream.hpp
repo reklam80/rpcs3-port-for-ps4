@@ -60,8 +60,15 @@
 #include <pthread.h>
 #endif
 
+// Modified 2026-11 (ps4/safety): RPCS3_PS4_DISC_IO (CMake option, default OFF). 0, also when undefined: no connection to
+// the FTP server is opened for the disc. Host tests of the disc code build with -DRPCS3_PS4_DISC_IO=1.
+#ifndef RPCS3_PS4_DISC_IO
+#define RPCS3_PS4_DISC_IO 0
+#endif
+
 namespace utils::ps4::disc_stream
 {
+inline constexpr bool disc_io_enabled = RPCS3_PS4_DISC_IO != 0;
 inline constexpr std::uint64_t sector_size = 2048;
 inline constexpr std::uint16_t default_port = 2121;
 inline constexpr std::uint32_t loopback_ipv4 = 0x7f000001; // 127.0.0.1
@@ -712,6 +719,8 @@ public:
     // Control connection, banner, anonymous login, TYPE I
     bool connect(const endpoint& to)
     {
+        // The kill switch of disc I/O: every disc connection starts here, so no socket is opened
+        if constexpr (!disc_io_enabled) return fail(failure::connect, EPERM);
         disconnect();
         const std::int64_t started = detail::now_ms();
         m_server = to;
@@ -757,6 +766,8 @@ public:
     // reply it is closed.
     bool open_stream(std::uint64_t offset)
     {
+        // Second layer: no data connection and no RETR even if a control connection existed
+        if constexpr (!disc_io_enabled) return fail(failure::closed, EPERM);
         if (!connected()) return fail(failure::closed);
         if (offset % sector_size) return fail(failure::protocol, EINVAL, {-1, "unaligned offset " + std::to_string(offset)});
         if (streaming() && !close_stream()) return false;
@@ -1897,6 +1908,8 @@ public:
     // running one alive, e.g. close to the thread limit).
     disc_status poll(bool start_worker = true)
     {
+        // Disc I/O off: an empty status and no worker thread
+        if constexpr (!disc_io_enabled) return {};
         state& s = *m_state;
         std::lock_guard lock(s.mutex);
         s.last_poll = detail::now_ms();

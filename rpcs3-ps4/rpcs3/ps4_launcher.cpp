@@ -1883,7 +1883,8 @@ library_listing list_games(load_context& context, bool rescan)
             out.storage.push_back({"@usb:none", i18n::tr(str::LAU_USB_NENHUM_CONECTADO), i18n::tr(str::LAU_USB_NENHUM_CONECTADO_HELP),
                 "item_tex_plain_folder", {}});
     }
-    out.storage.push_back(disc_drive_row());
+    // Modified 2026-11 (ps4/safety): the drive rows exist only with disc I/O
+    if constexpr (utils::ps4::disc_stream::disc_io_enabled) out.storage.push_back(disc_drive_row());
     // 0.39: keys come by themselves (drive and encrypted ISOs); the manual import only when a drive brings a redump folder
     bool redump_folder = false;
     for (unsigned i = 0; i < keys.size() && !redump_folder; ++i)
@@ -1892,7 +1893,7 @@ library_listing list_games(load_context& context, bool rescan)
                 for (const auto& item : root)
                     if (item.is_directory && !item.is_symlink && utils::ps4::ascii_lower(item.name) == "redump") redump_folder = true;
     if (redump_folder) out.storage.push_back(disc_keys_row());
-    out.storage.push_back(disc_probe_row());
+    if constexpr (utils::ps4::disc_stream::disc_io_enabled) out.storage.push_back(disc_probe_row());
     context.usb_known = true;
     out.changes = utils::ps4::patches::clip(fmt::merge(changes, " · "), line_bytes(110));
     // The game that was running stays listed even outside the library folders, unless it is gone (e.g. its USB drive
@@ -2984,6 +2985,8 @@ bool apply_rows(std::vector<xmb_entry>& games, std::size_t& selected, std::vecto
         storage[row].title = t.label;
         storage[row].subtitle = t.help;
     }
+    // Disc I/O off: the game column never gets the drive row either
+    if constexpr (!utils::ps4::disc_stream::disc_io_enabled) return false;
     const std::size_t at = find_path(games, disc_row_path);
     if (t.library && at != no_row)
     {
@@ -4853,7 +4856,12 @@ std::string ps4_select_game(const std::string& preferred, const std::string& err
     };
     empty_columns();
     // Rows per USB drive arrive with the library scan.
-    columns[7] = {{"@storage", i18n::tr(str::COM_ARMAZENAMENTO_JOGOS), storage_help(), "item_tex_plain_folder", {}}, disc_drive_row(), disc_probe_row()};
+    columns[7] = {{"@storage", i18n::tr(str::COM_ARMAZENAMENTO_JOGOS), storage_help(), "item_tex_plain_folder", {}}};
+    if constexpr (utils::ps4::disc_stream::disc_io_enabled)
+    {
+        columns[7].push_back(disc_drive_row());
+        columns[7].push_back(disc_probe_row());
+    }
     columns[8] = {{"", "PlayStation Network", "", "tex_psn", {}}}; // filled when the column is first shown
     std::array<std::size_t, 10> selections{};
     // 0.40: folders of the 'Jogo' column (util/ps4_xmb_folders.hpp, /data/rpcs3/xmb-folders.txt). columns[6] shows a
