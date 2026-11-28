@@ -3941,6 +3941,8 @@ int main(int argc, char** argv)
     fs::create_path("/data/rpcs3/");
     ps4_startup_main_entered();
     ps4_startup_checkpoint(fmt::format("RPCS3 PS4 EDITION %s", ps4_build_version).c_str());
+    // Modified 2026-11 (ps4/safety): which disc build this is
+    ps4_startup_checkpoint(utils::ps4::disc_stream::disc_io_enabled ? "disc I/O: enabled at build time" : "disc I/O: disabled at build time");
     init_interface_language(); // before the first toast or XMB text built here
     // 0.40: the feature table (util/ps4_safe_mode.hpp): enable/kill flags, features.txt, safe-mode.flag; fixes the rows
     // that hold for the whole process (the Mesa cache below) and logs 'features (process): ...'
