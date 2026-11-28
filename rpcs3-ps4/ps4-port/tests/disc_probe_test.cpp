@@ -217,6 +217,27 @@ probe_ns::report run(fake_console& console, probe_ns::limits limit = {})
     return report;
 }
 
+// ps4/safety: RPCS3_PS4_DISC_IO=0. No node counts as a drive, and the probe's FTP stage opens nothing.
+void test_disc_io_off()
+{
+    namespace ds = utils::ps4::disc_stream;
+    assert(!ds::disc_io_enabled);
+    for (const std::string_view node : probe_ns::drive_nodes) assert(!probe_ns::allowed_node(node));
+    for (const std::string_view path : {"/dev/cd0", "/dev/cd4", "/dev/da0", "/dev/", ""}) assert(!probe_ns::allowed_node(path));
+
+    int connects = 0, others = 0;
+    ds::net_ops net;
+    net.connect = [&](const ds::endpoint&, int, int, int&) { ++connects; return 3; };
+    net.send = [&](int, const void*, std::size_t size, int, int&) { ++others; return static_cast<std::int64_t>(size); };
+    net.recv = [&](int, void*, std::size_t, int, int&) { ++others; return std::int64_t{0}; };
+    net.close = [&](int) { ++others; };
+    ds::server_list servers;
+    servers.fixed.push_back({ds::loopback_ipv4, ds::default_port});
+    const ds::header_read header = ds::read_header(net, servers, ds::timeouts{}, 1000);
+    assert(header.kind == ds::header_read::result::no_server && header.sectors.empty());
+    assert(connects == 0 && others == 0);
+}
+
 void test_pure()
 {
     for (const auto node : {"/dev/cd0", "/dev/cd1", "/dev/cd2", "/dev/cd3"}) assert(probe_ns::allowed_node(node));
@@ -809,6 +830,14 @@ void test_disk_cache()
 
 int main()
 {
+    if constexpr (!utils::ps4::disc_stream::disc_io_enabled)
+    {
+        test_disc_io_off();
+        test_run_detached(); // unrelated to the drive
+        test_disk_cache();   // unrelated to the drive
+        std::puts("disc_probe_test: OK (disc I/O off)");
+        return 0;
+    }
     test_pure();
     test_probe();
     test_run_detached();

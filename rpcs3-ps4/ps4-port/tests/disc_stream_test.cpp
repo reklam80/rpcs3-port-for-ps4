@@ -2,9 +2,11 @@
 // measured on the console) behind net_ops, the reader (cache, stream reuse, cursors, 2 GiB boundaries, retries,
 // threads), the drive status, read_header, the probe's stage 3, and the install (decryption, resume across a 2 GiB
 // boundary, cancel, dropped connections, disc removed, power loss, full volume) into an in-memory file system.
+// Modified 2026-11 (ps4/safety): two builds. -DRPCS3_PS4_DISC_IO=1 runs the tests above; without it (disc I/O off,
+// the default) only test_disc_io_off() runs.
 // Build (from the repo root):
-//   clang++ -std=c++20 -O2 -static -Wall -Wextra -I rpcs3 ps4-port/tests/disc_stream_test.cpp rpcs3/Crypto/aes.cpp
-//       rpcs3/Crypto/aesni.cpp -o disc_stream_test.exe
+//   clang++ -std=c++20 -O2 -static -Wall -Wextra -DRPCS3_PS4_DISC_IO=1 -I rpcs3 ps4-port/tests/disc_stream_test.cpp
+//       rpcs3/Crypto/aes.cpp rpcs3/Crypto/aesni.cpp -o disc_stream_test.exe
 #include "../../rpcs3/util/ps4_disc_stream.hpp"
 #include "../../rpcs3/util/ps4_disc_probe.hpp"
 #include "../../rpcs3/util/ps4_disc_install.hpp"
@@ -2636,8 +2638,108 @@ void test_feat_last_server_and_empty_drive()
     }
 }
 
+// ps4/safety: RPCS3_PS4_DISC_IO=0. The stand-in network would accept every call and counts them: nothing may reach it.
+struct counting_net
+{
+    std::atomic<int> connects{0}, sends{0}, recvs{0}, closes{0};
+
+    ds::net_ops ops()
+    {
+        ds::net_ops net;
+        net.connect = [this](const ds::endpoint&, int, int, int&) { ++connects; return 3; };
+        net.send = [this](int, const void*, std::size_t size, int, int&) { ++sends; return static_cast<std::int64_t>(size); };
+        net.recv = [this](int, void*, std::size_t, int, int&) { ++recvs; return std::int64_t{0}; };
+        net.close = [this](int) { ++closes; };
+        return net;
+    }
+
+    int calls() const { return connects + sends + recvs + closes; }
+};
+
+void test_disc_io_off()
+{
+    assert(!ds::disc_io_enabled);
+    counting_net counted;
+    const ds::net_ops net = counted.ops();
+    const ds::endpoint server{ds::loopback_ipv4, ds::default_port};
+    ds::server_list servers;
+    servers.fixed.push_back(server);
+    servers.last.push_back({ds::loopback_ipv4, 1337});
+
+    // The counter counts: a direct call is seen
+    int error = 0;
+    assert(net.connect(server, 1, 0, error) == 3 && counted.connects == 1);
+    counted.connects = 0;
+
+    // connect(): refused, nothing opened, also on a second try
+    {
+        const std::atomic<bool> stop{false};
+        const ds::timeouts limits;
+        ds::ftp_connection ftp(net, limits, stop);
+        for (int i = 0; i < 2; ++i)
+        {
+            assert(!ftp.connect(server));
+            assert(!ftp.connected() && !ftp.streaming());
+            assert(ftp.last_failure() == ds::ftp_connection::failure::connect && ftp.last_error() == EPERM);
+        }
+        // open_stream(): refused by its own guard (EPERM; without it the unconnected case leaves error 0)
+        for (const std::uint64_t offset : {std::uint64_t{0}, 16 * sector, std::uint64_t{1}})
+        {
+            assert(!ftp.open_stream(offset));
+            assert(!ftp.streaming() && ftp.last_failure() == ds::ftp_connection::failure::closed && ftp.last_error() == EPERM);
+        }
+        assert(!ftp.noop() && !ftp.features());
+        ftp.quit();
+    }
+    assert(counted.calls() == 0);
+
+    // The reader and the header read go through connect()
+    {
+        ds::reader reader(net, servers);
+        std::vector<unsigned char> buffer(2 * sector);
+        ds::read_status status = ds::read_status::ok;
+        assert(reader.read(0, buffer.data(), buffer.size(), &status) == 0);
+        assert(status == ds::read_status::no_server);
+        reader.keepalive(0);
+    }
+    {
+        const ds::header_read header = ds::read_header(net, servers, ds::timeouts{}, 1000);
+        assert(header.kind == ds::header_read::result::no_server && header.sectors.empty());
+    }
+    assert(counted.calls() == 0);
+
+    // The drive: poll() is empty and starts no worker, whatever is asked before it
+    {
+        ds::drive_config cfg;
+        cfg.check_ms_searching = 5;
+        cfg.worker_idle_ms = 60000; // a worker, had one started, would still be running below
+        ds::drive drive(std::make_unique<ds::reader>(net, servers), [](const std::string&) { return true; }, "/keys/", cfg);
+        for (int i = 0; i < 20; ++i)
+        {
+            drive.request_check();
+            const ds::disc_status s = drive.poll(i % 2 == 0 || i > 10);
+            assert(s.state == ds::disc_state::unknown && s.checked_ms == 0 && s.title_id.empty() && !s.size && s.server.empty());
+            std::this_thread::sleep_for(2ms);
+        }
+        assert(drive.wait_idle(0)); // no worker thread
+        assert(drive.last().checked_ms == 0);
+        assert(counted.calls() == 0);
+        // A direct check (the disc lock's check before a boot) finds no server and opens nothing
+        const ds::disc_status checked = drive.check_now();
+        assert(checked.state == ds::disc_state::no_server);
+        assert(drive.poll().state == ds::disc_state::unknown); // still empty afterwards
+    }
+    assert(counted.calls() == 0);
+}
+
 int main()
 {
+    if constexpr (!ds::disc_io_enabled)
+    {
+        test_disc_io_off();
+        std::puts("disc_stream_test: OK (disc I/O off)");
+        return 0;
+    }
     test_pure();
     test_reader_basics();
     test_reader_size_unknown_and_partial();
