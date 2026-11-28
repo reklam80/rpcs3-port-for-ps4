@@ -1,0 +1,190 @@
+# RPCS3 PORT FOR PS4 0.40 - native PKG build.
+#
+# Source: RPCS3 PORT FOR PS4 by Roberix Studio & Mifi Studios (port) and the RPCS3 team and contributors
+# (emulator), GPL-2.0. https://github.com/RoberixStudios/rpcs3-port-for-ps4
+# This workflow is derived from the one by Eduardo7881 (and commit author Eduardo1121),
+# https://github.com/Eduardo7881/RPCS3-PORT-FOR-PS4 commits 7d5fdf30..38842150, GPL-2.0.
+# Modified 2026-11: manual trigger only, pinned actions and tools, verified downloads, no build cache,
+# source verification, package content check and provenance manifest. The built source trees are not modified.
+name: Build RPCS3 PS4 Native PKG
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Build variant"
+        required: true
+        default: "reference"
+        type: choice
+        options: ["reference", "safety"]
+      upload_elf:
+        description: "Also upload the unstripped ELF (uses artifact storage, kept 1 day)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps4-native-build-${{ github.ref }}-${{ inputs.variant }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Standard runner only: free on public repositories. Never change this to a larger runner.
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VARIANT: ${{ inputs.variant }}
+      BUILD_JOBS: "4"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: false
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12.10"
+
+      - name: Verify source against the v0.40 pin
+        run: |
+          python -I .github/ci/ci_tool.py verify-source --workspace $env:GITHUB_WORKSPACE --variant $env:VARIANT
+          if ($LASTEXITCODE) { throw 'Source verification failed' }
+
+      - name: Check runner disk space
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          $drive = (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).PSDrive
+          if ($drive.Free -lt 12GB) { throw "Less than 12 GB free on the workspace drive: $($drive.Free) bytes" }
+
+      - name: Download and verify pinned archives
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'rpcs3-ps4-tools'
+          python -I .github/ci/ci_tool.py fetch --workspace $env:GITHUB_WORKSPACE --tools $tools
+          if ($LASTEXITCODE) { throw 'Download verification failed' }
+          "RPCS3_PS4_TOOLS=$tools" >> $env:GITHUB_ENV
+
+      - name: Extract tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = $env:RPCS3_PS4_TOOLS
+          foreach ($name in 'openorbis', 'llvm-mingw', 'mesa', 'cmake', 'ninja') {
+            New-Item -ItemType Directory -Force (Join-Path $tools $name) | Out-Null
+          }
+          tar -xzf "$tools/openorbis.tar.gz" -C "$tools/openorbis"
+          if ($LASTEXITCODE) { throw 'OpenOrbis extraction failed' }
+          tar -xzf "$tools/mesa.tar.gz" -C "$tools/mesa"
+          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
+          Expand-Archive -LiteralPath "$tools/llvm-mingw.zip" -DestinationPath "$tools/llvm-mingw"
+          Expand-Archive -LiteralPath "$tools/cmake.zip" -DestinationPath "$tools/cmake"
+          Expand-Archive -LiteralPath "$tools/ninja.zip" -DestinationPath "$tools/ninja"
+
+          # Fixed paths inside the verified archives
+          $sdk = "$tools/openorbis/OpenOrbis/PS4Toolchain"
+          $llvm = "$tools/llvm-mingw/llvm-mingw-20240619-ucrt-x86_64/bin"
+          $mesa = "$tools/mesa/orbis-mesa-4c934ebf9cda"
+          $cmake = "$tools/cmake/cmake-4.4.5-windows-x86_64/bin"
+          $ninja = "$tools/ninja"
+          foreach ($path in "$sdk/link.x", "$sdk/lib/libc++.a", "$sdk/bin/windows/PkgTool.Core.exe",
+                            "$llvm/clang++.exe", "$llvm/llvm-nm.exe", "$mesa/build-orbis/src/amd/vulkan/libvulkan_radeon.a",
+                            "$cmake/cmake.exe", "$ninja/ninja.exe") {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing after extraction: $path" }
+          }
+          "RPCS3_PS4_SDK=$sdk" >> $env:GITHUB_ENV
+          "OO_PS4_TOOLCHAIN=$sdk" >> $env:GITHUB_ENV
+          "RPCS3_PS4_LLVM_BIN=$llvm" >> $env:GITHUB_ENV
+          "RPCS3_PS4_MESA_BUNDLE=$mesa" >> $env:GITHUB_ENV
+          "RPCS3_PS4_NINJA=$ninja/ninja.exe" >> $env:GITHUB_ENV
+          $cmake >> $env:GITHUB_PATH
+          $ninja >> $env:GITHUB_PATH
+
+      - name: Prepare pinned source dependencies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'rpcs3-ps4'
+          if ((cmake --version | Select-Object -First 1) -ne 'cmake version 4.4.5') { throw 'Unexpected CMake on PATH' }
+          if ((ninja --version) -ne '1.13.2') { throw 'Unexpected Ninja on PATH' }
+
+          # FFmpeg is cloned before CMake runs: Ninja creates deps/ffmpeg/lib*/ for the declared outputs,
+          # so the clone inside build-ffmpeg.ps1 would find a non-empty folder and fail on a clean tree.
+          python -I .github/ci/ci_tool.py git-deps --workspace $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE) { throw 'Git dependency verification failed' }
+          python -I .github/ci/ci_tool.py synth-git --workspace $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE) { throw 'Could not create the source metadata repository' }
+
+          New-Item -ItemType Directory -Force "$repo/ps4-port/.build-tools" | Out-Null
+          Copy-Item -LiteralPath $env:RPCS3_PS4_NINJA -Destination "$repo/ps4-port/.build-tools/ninja.exe"
+          # prepare-llvm.py of v0.40 writes into this folder without creating it
+          New-Item -ItemType Directory -Force "$repo/ps4-port/.build-native-package" | Out-Null
+          & "$repo/ps4-port/prepare-abseil.ps1"
+          if ($LASTEXITCODE) { throw 'Abseil preparation failed' }
+          # The verified MSYS2 package is already in place, so the script does not download it
+          & "$repo/ps4-port/prepare-make.ps1" -GitUsrBin 'C:/Program Files/Git/usr/bin'
+          if ($LASTEXITCODE) { throw 'GNU Make preparation failed' }
+
+      - name: Build console LLVM
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'rpcs3-ps4'
+          & "$repo/ps4-port/build-llvm.ps1" -Sdk $env:RPCS3_PS4_SDK -CompilerBin $env:RPCS3_PS4_LLVM_BIN -Jobs $env:BUILD_JOBS
+          if ($LASTEXITCODE) { throw 'Console LLVM build failed' }
+
+      - name: Configure and build RPCS3 ELF
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'rpcs3-ps4'
+          cmake -S $repo -B "$repo/ps4-port/.build-abi" -G Ninja `
+            "-DCMAKE_MAKE_PROGRAM=$repo/ps4-port/.build-tools/ninja.exe" `
+            -DRPCS3_PS4_PORT=ON `
+            "-DCMAKE_TOOLCHAIN_FILE=$repo/ps4-port/toolchain.cmake" `
+            "-DRPCS3_PS4_SDK=$env:RPCS3_PS4_SDK" `
+            "-DRPCS3_PS4_LLVM_BIN=$env:RPCS3_PS4_LLVM_BIN" `
+            "-DRPCS3_PS4_ORBIS_COMPAT=$env:GITHUB_WORKSPACE/orbis-compat" `
+            "-DRPCS3_PS4_PORTING_KIT=$env:GITHUB_WORKSPACE/orbis-porting-kit" `
+            "-DRPCS3_PS4_MESA_BUNDLE=$env:RPCS3_PS4_MESA_BUNDLE" `
+            -DRPCS3_PS4_WITH_LLVM=ON
+          if ($LASTEXITCODE) { throw 'CMake configuration failed' }
+          cmake --build "$repo/ps4-port/.build-abi" --target rpcs3_ps4_elf --parallel $env:BUILD_JOBS
+          if ($LASTEXITCODE) { throw 'RPCS3 native ELF build failed' }
+
+      - name: Package and validate PKG
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'rpcs3-ps4'
+          & "$repo/ps4-port/package-native.ps1" -Sdk $env:RPCS3_PS4_SDK -LlvmTools $env:RPCS3_PS4_LLVM_BIN `
+            -Version '0.40' -ReleaseArchive (Join-Path $env:RUNNER_TEMP 'elf-archive')
+          if ($LASTEXITCODE) { throw 'PKG packaging or validation failed' }
+
+      - name: Write provenance manifest
+        run: |
+          python -I .github/ci/ci_tool.py manifest --workspace $env:GITHUB_WORKSPACE --tools $env:RPCS3_PS4_TOOLS --variant $env:VARIANT
+          if ($LASTEXITCODE) { throw 'Provenance checks failed' }
+
+      - name: Upload package and manifests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RPCS3-PS4-${{ inputs.variant }}-${{ github.sha }}
+          path: rpcs3-ps4/ps4-port/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload unstripped ELF
+        if: inputs.upload_elf
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RPCS3-PS4-elf-${{ inputs.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/elf-archive/**
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 1
