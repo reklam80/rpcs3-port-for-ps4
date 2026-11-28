@@ -151,7 +151,9 @@ jobs:
             "-DRPCS3_PS4_ORBIS_COMPAT=$env:GITHUB_WORKSPACE/orbis-compat" `
             "-DRPCS3_PS4_PORTING_KIT=$env:GITHUB_WORKSPACE/orbis-porting-kit" `
             "-DRPCS3_PS4_MESA_BUNDLE=$env:RPCS3_PS4_MESA_BUNDLE" `
-            -DRPCS3_PS4_WITH_LLVM=ON
+            -DRPCS3_PS4_WITH_LLVM=ON `
+            -DRPCS3_PS4_DISC_IO=OFF `
+            -DRPCS3_PS4_THREAD_PROBE=OFF
           if ($LASTEXITCODE) { throw 'CMake configuration failed' }
           cmake --build "$repo/ps4-port/.build-abi" --target rpcs3_ps4_elf --parallel $env:BUILD_JOBS
           if ($LASTEXITCODE) { throw 'RPCS3 native ELF build failed' }

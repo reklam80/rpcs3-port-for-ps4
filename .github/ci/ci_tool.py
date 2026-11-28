@@ -217,6 +217,10 @@ def manifest(workspace, tools, variant):
     synthetic = git(workspace / "rpcs3-ps4", "rev-parse", "HEAD")
     require(upstream.get("git_head") == synthetic, "manifest git_head is not the synthetic build commit")
 
+    if variant == "safety":
+        # The safety branch measures local_changes in package-native.ps1: it must agree with the state seen here
+        require(upstream.get("local_changes") is bool(modified or untracked),
+                f"manifest local_changes={upstream.get('local_changes')!r} differs from the measured source state")
     package_files = check_package_files(port)
     elf = port / ".build-abi" / "ps4-port" / "rpcs3_ps4.elf"
     eboot = port / ".build-native-package" / "stage" / "eboot.bin"
@@ -252,7 +256,8 @@ def manifest(workspace, tools, variant):
             "synthetic_git_head": synthetic,
             "llvm_submodule_pin": lock["source"]["llvm_submodule_pin"],
         },
-        # The v0.40 packaging script writes local_changes=true unconditionally; these are the measured values.
+        # The v0.40 packaging script writes local_changes=true unconditionally (the safety branch measures it);
+        # these are the values measured here.
         "local_changes": bool(modified),
         "untracked_files": untracked,
         "dependencies": {"archives": lock["archives"], "git": git_state, "actions": lock["actions"]},

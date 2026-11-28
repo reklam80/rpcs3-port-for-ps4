@@ -13,7 +13,16 @@
     "llvm_submodule_pin": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1",
     "upstream_rpcs3_base": "9d52b338058bda2d5a9d7cd5e4fbc8148e55a385"
   },
-  "safety_allowed_paths": [],
+  "safety_allowed_paths": [
+    "rpcs3-ps4/ps4-port/CMakeLists.txt",
+    "rpcs3-ps4/ps4-port/package-native.ps1",
+    "rpcs3-ps4/ps4-port/tests/disc_probe_test.cpp",
+    "rpcs3-ps4/ps4-port/tests/disc_stream_test.cpp",
+    "rpcs3-ps4/rpcs3/ps4_launcher.cpp",
+    "rpcs3-ps4/rpcs3/ps4_main.cpp",
+    "rpcs3-ps4/rpcs3/util/ps4_disc_probe.hpp",
+    "rpcs3-ps4/rpcs3/util/ps4_disc_stream.hpp"
+  ],
   "archives": [
     {
       "name": "openorbis",
