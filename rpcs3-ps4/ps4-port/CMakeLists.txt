@@ -65,6 +65,9 @@ add_compile_options(-mcx16)
 # enabled here. Set for every target, so that all translation units agree (util/ps4_disc_stream.hpp).
 option(RPCS3_PS4_DISC_IO "PS3 disc I/O through the console's FTP server" OFF)
 add_compile_definitions(RPCS3_PS4_DISC_IO=$<BOOL:${RPCS3_PS4_DISC_IO}>)
+# ps4/safety (2026-11): thread-limit-probe.flag does nothing unless the probe is enabled here
+option(RPCS3_PS4_THREAD_PROBE "Thread limit probe started by thread-limit-probe.flag" OFF)
+add_compile_definitions(RPCS3_PS4_THREAD_PROBE=$<BOOL:${RPCS3_PS4_THREAD_PROBE}>)
 
 add_library(rpcs3_ps4_crypto STATIC
     ../rpcs3/Crypto/aes.cpp

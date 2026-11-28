@@ -4171,7 +4171,13 @@ int main(int argc, char** argv)
     ps4_startup_checkpoint("RPCS3 Emu.Init complete");
     ps4_startup_checkpoint(fmt::format("kernel internal memory at start: %llu bytes free; flexible memory: %llu bytes free (%llu at main)",
         ps4_internal_memory_free(), ps4_flexible_memory_free(), ps4_boot_flexible_memory_free()).c_str());
-    if (fs::is_file("/data/rpcs3/thread-limit-probe.flag"))
+    // Modified 2026-11 (ps4/safety): RPCS3_PS4_THREAD_PROBE (CMake option, default OFF). Off, also when undefined: the
+    // flag file is not even looked for.
+#ifndef RPCS3_PS4_THREAD_PROBE
+#define RPCS3_PS4_THREAD_PROBE 0
+#endif
+    constexpr bool thread_probe_enabled = RPCS3_PS4_THREAD_PROBE != 0;
+    if (thread_probe_enabled && fs::is_file("/data/rpcs3/thread-limit-probe.flag"))
     {
         // 0.29: measures a per-process thread cap directly (threads parked on 64 KiB caller
         // stacks, then released and joined). Only here: no game runs, so no RPCS3 create can be refused meanwhile.
