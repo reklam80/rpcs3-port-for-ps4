@@ -1,0 +1,143 @@
+{
+  "source": {
+    "upstream": "https://github.com/RoberixStudios/rpcs3-port-for-ps4",
+    "base_commit": "2adfc9759179f6104d0333f8b7fe38d17b4e3d6c",
+    "base_tree": "39c4406c30dc44ddc35b3502fd2b7119e1c21a93",
+    "trees": {
+      "rpcs3-ps4": "0e451d876a073d43692db1fcd05c0b64425a103e",
+      "orbis-compat": "e9fe0f2e778ba4f66ae76cf2526195608aa812af"
+    },
+    "license_blob": {
+      "LICENSE": "d7f105139782ab695d86613e343916f7372f4ac0"
+    },
+    "llvm_submodule_pin": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1",
+    "upstream_rpcs3_base": "9d52b338058bda2d5a9d7cd5e4fbc8148e55a385"
+  },
+  "safety_allowed_paths": [],
+  "archives": [
+    {
+      "name": "openorbis",
+      "url": "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz",
+      "size": 158688666,
+      "sha256": "3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526",
+      "dest_root": "tools",
+      "dest": "openorbis.tar.gz",
+      "corroboration": [
+        "GitHub release asset digest",
+        "Eduardo7881 workflow @450a569e"
+      ]
+    },
+    {
+      "name": "llvm-mingw",
+      "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20240619/llvm-mingw-20240619-ucrt-x86_64.zip",
+      "size": 142797010,
+      "sha256": "810703594a7e3eea03385b5329c7ea3bd65f5e496b44cf1b68c17ff436d265e7",
+      "dest_root": "tools",
+      "dest": "llvm-mingw.zip",
+      "corroboration": [
+        "no digest published by upstream or GitHub",
+        "jonathanperis/csharpc@248adf84 .github/actions/setup-toolchain/action.yml",
+        "Wayne1145/yachiyo-claw@b4db495a toolchain.lock.json",
+        "nan-yizjm/CodeScape@02027d0b packaging/runtime_sources.json"
+      ]
+    },
+    {
+      "name": "mesa",
+      "url": "https://github.com/orbis-ports/mesa-ps4/releases/download/orbis-mesa-4c934ebf9cda/orbis-mesa-4c934ebf9cda.tar.gz",
+      "size": 16530586,
+      "sha256": "4dd2b834ee97c5de4ce423244078db07c161426030ca20c175143fb9ef26da53",
+      "dest_root": "tools",
+      "dest": "mesa.tar.gz",
+      "corroboration": [
+        "GitHub release asset digest",
+        "Eduardo7881 workflow @450a569e"
+      ]
+    },
+    {
+      "name": "cmake",
+      "url": "https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-windows-x86_64.zip",
+      "size": 54412232,
+      "sha256": "326c826486d46a23cf9d5a1c9ee3a567d427bdd02c4a34071937a2a675cff004",
+      "dest_root": "tools",
+      "dest": "cmake.zip",
+      "corroboration": [
+        "GitHub release asset digest",
+        "Kitware cmake-4.4.5-SHA-256.txt"
+      ]
+    },
+    {
+      "name": "ninja",
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+      "size": 291570,
+      "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+      "dest_root": "tools",
+      "dest": "ninja.zip",
+      "corroboration": [
+        "GitHub release asset digest"
+      ]
+    },
+    {
+      "name": "llvm-project",
+      "url": "https://codeload.github.com/llvm/llvm-project/tar.gz/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1",
+      "size": 258325313,
+      "sha256": "9dd0aba32a0c2b9e8e808e9b67502cc977f22220f67268bbfd937fa07e5ee6ce",
+      "dest_root": "workspace",
+      "dest": "rpcs3-ps4/ps4-port/deps/llvm-project-ca7933e47d3a3451d81e72ac174dcb5aa28b59d1.tar.gz",
+      "corroboration": [
+        "v0.40 ps4-port/fetch-llvm.py"
+      ]
+    },
+    {
+      "name": "gnu-make",
+      "url": "https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst",
+      "size": 514683,
+      "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d",
+      "dest_root": "workspace",
+      "dest": "rpcs3-ps4/ps4-port/.build-tools/make-4.4.1-3-x86_64.pkg.tar.zst",
+      "corroboration": [
+        "v0.40 ps4-port/prepare-make.ps1"
+      ]
+    }
+  ],
+  "git": [
+    {
+      "name": "orbis-porting-kit",
+      "url": "https://github.com/orbis-ports/orbis-porting-kit.git",
+      "commit": "213b0c38ff25ea7ca402c8844a6494086d0f1cae",
+      "tag": null,
+      "dest": "orbis-porting-kit"
+    },
+    {
+      "name": "ffmpeg",
+      "url": "https://github.com/FFmpeg/FFmpeg.git",
+      "commit": "239f2c733de417201d7ad3b3b8b0d9b63285b2b1",
+      "tag": "n8.1.1",
+      "dest": "rpcs3-ps4/ps4-port/deps/ffmpeg"
+    }
+  ],
+  "git_by_upstream_script": [
+    {
+      "name": "abseil-cpp",
+      "commit": "76bb24329e8bf5f39704eb10d21b9a80befa7c81",
+      "tag": "20250512.1",
+      "dest": "rpcs3-ps4/ps4-port/deps/abseil-cpp"
+    }
+  ],
+  "actions": {
+    "actions/checkout": {
+      "sha": "11d5960a326750d5838078e36cf38b85af677262",
+      "version": "v4.4.0"
+    },
+    "actions/setup-python": {
+      "sha": "a26af69be951a213d495a4c3e4e4022e16d87065",
+      "version": "v5.6.0"
+    },
+    "actions/upload-artifact": {
+      "sha": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "version": "v4.6.2"
+    }
+  },
+  "python": "3.12.10",
+  "runner": "windows-2025",
+  "version": "0.40"
+}
