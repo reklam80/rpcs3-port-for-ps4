@@ -416,11 +416,33 @@ $uiResources = @(Get-ChildItem -LiteralPath "$repo/bin/Icons/ui" -File -Recurse 
 })
 if (!$uiResources.Count) { throw 'The native overlay icons are missing' }
 
+# Modified 2026-11 (ps4/safety): the manifest's local_changes is read from git (it was always $true). The repository
+# that tracks this script answers: the one around rpcs3-ps4/ when rpcs3-ps4/.git only records the LLVM pin
+# (BUILDING.md step 3), else rpcs3-ps4/ itself. Tracked changes and untracked, not ignored files count. When git
+# cannot answer, the build counts as changed.
+function Get-LocalChanges([string]$Source) {
+    $leaf = Split-Path -Leaf $Source
+    $candidates = @(
+        @{ Root = (Split-Path -Parent $Source); Script = "$leaf/ps4-port/package-native.ps1"; Paths = @($leaf, 'orbis-compat') },
+        @{ Root = $Source; Script = 'ps4-port/package-native.ps1'; Paths = @('.') })
+    foreach ($candidate in $candidates) {
+        $tracked = & git -c safe.directory=* -C $candidate.Root ls-files -- $candidate.Script
+        if ($LASTEXITCODE -or !$tracked) { continue }
+        $paths = $candidate.Paths
+        $status = & git -c safe.directory=* -C $candidate.Root status --porcelain --untracked-files=normal -- $paths
+        if ($LASTEXITCODE) { break }
+        return [bool]$status
+    }
+    Write-Warning 'git cannot tell the source state: the manifest records local_changes=true'
+    return $true
+}
+
 # Name shown on the PS4 home screen (param.sfo TITLE, max 127 bytes).
 $appTitle = 'RPCS3 PORT FOR PS4 by roberix studio & mifi studios'
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $gitHead = & git -c safe.directory=* -C $repo rev-parse HEAD
 if ($LASTEXITCODE -or !$gitHead) { throw "git rev-parse HEAD failed ($LASTEXITCODE)" }
+$localChanges = Get-LocalChanges $repo
 $manifest = [ordered]@{
     title = $appTitle
     title_id = 'RPCS30010'
@@ -428,7 +450,7 @@ $manifest = [ordered]@{
     sfo_app_version = $sfoVersion
     build_time_utc = (Get-Date).ToUniversalTime().ToString('o')
     git_head = [string]$gitHead
-    local_changes = $true
+    local_changes = $localChanges
     native_ui_resource_count = $uiResources.Count
     native_renderers = @('Vulkan', 'OpenGL (Mesa Zink/RADV)')
     llvm_enabled = $withLlvm
