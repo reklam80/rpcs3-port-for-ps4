@@ -2,9 +2,16 @@
 // exists, so there is no handle to resolve them through.
 //
 // SPDX-License-Identifier: MIT
+//
+// Modified 2026-11 (fix/vulkan-instance-lifecycle) for the PS4 port. Copy of orbis-porting-kit
+// 213b0c38ff25ea7ca402c8844a6494086d0f1cae, vkloader/vkloader.c; ps4-port/CMakeLists.txt builds this file instead
+// of the kit's. Upstream kept the first VkInstance for the whole process, also after it was destroyed, so a name
+// first called under a later instance was looked up through a freed handle (vkCreateQueryPool came back NULL).
+// The live instances are tracked here. Host test: ps4-port/tests/vkloader_test.c.
 
 #include "vkloader.h"
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,29 +21,39 @@
 #include <orbis/libkernel.h>
 #endif
 
-// The instance every non-global resolve needs. One driver, one instance: the engine creates exactly one, and a
-// second would want its own table - which is a loader's job and this is not one, so it says so rather than
-// pretending.
-static VkInstance g_instance;
-static unsigned   g_instances;
+// The instances created through vkCreateInstance and not yet destroyed, oldest first. A non-global name is resolved
+// through one of these and never through anything else. One driver: the pointers it returns are its own functions and
+// dispatching trampolines, not tied to the instance they were asked through, so the per-thunk cache in vkthunks.c
+// stays valid after that instance is gone. RPCS3 holds one instance at a time; the table only bounds the unexpected.
+#define VKL_MAX_INSTANCES 16
+
+// Guards the three variables below. Held across every lookup through a live instance, so that vkDestroyInstance
+// cannot hand a handle to the driver while another thread is still looking through it. Nothing is logged under it.
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static VkInstance      g_live[VKL_MAX_INSTANCES];
+static unsigned        g_live_count;
+static unsigned        g_created; // successful, tracked creations of this process
 
 /* ⚠ A FILE TOO, BECAUSE klog IS NOT WHERE THIS PROJECT READS. vkl_missing aborts, and until now it said so only
  * through sceKernelDebugOutText - so a run that died on a missing entry point looked, in every log this project
  * actually collects, exactly like a run that died anywhere else. That cost a round of suspicion aimed at Mesa's
  * WSI while the loader was never ruled out.
  *
- * Appended rather than truncated: the driver and the title own their own files, and this one has to survive
- * whatever order they are opened in. */
+ * Its own file, truncated by the first line of each process: the driver and the title own their own files. */
+static FILE          *g_file;
+static pthread_once_t g_file_once = PTHREAD_ONCE_INIT;
+
+static void
+vkl_open_file(void)
+{
+  g_file = fopen("/data/tempest-vkloader.log", "w");
+}
+
 static FILE *
 vkl_file(void)
 {
-  static FILE *f;
-  static bool  tried;
-  if(!tried) {
-    tried = true;
-    f = fopen("/data/tempest-vkloader.log", "w");
-    }
-  return f;
+  pthread_once(&g_file_once, vkl_open_file);
+  return g_file;
 }
 
 static void
@@ -61,10 +78,24 @@ vkl_log(const char *fmt, const char *a)
 #endif
 }
 
+static void
+vkl_counts(unsigned *live, unsigned *created)
+{
+  pthread_mutex_lock(&g_lock);
+  *live    = g_live_count;
+  *created = g_created;
+  pthread_mutex_unlock(&g_lock);
+}
+
 void
 vkl_missing(const char *name)
 {
-  vkl_log("vkloader: FATAL - %s is not implemented by this driver", name);
+  unsigned live, created;
+  vkl_counts(&live, &created);
+
+  char what[192];
+  snprintf(what, sizeof(what), "%s could not be resolved (instances: %u live, %u created)", name, live, created);
+  vkl_log("vkloader: FATAL - %s", what);
   // ⚠ TRAP RATHER THAN RETURN. Returning would let the caller read an uninitialised out-parameter and blame
   // the next thing to touch it; abort() names this file in the backtrace. Nothing about the run is salvageable
   // once the engine calls an entry point the driver does not have.
@@ -74,17 +105,30 @@ vkl_missing(const char *name)
 PFN_vkVoidFunction
 vkl_resolve(const char *name)
 {
-  PFN_vkVoidFunction p = vk_icdGetInstanceProcAddr(g_instance, name);
+  PFN_vkVoidFunction p = NULL;
+
+  pthread_mutex_lock(&g_lock);
+  const unsigned live = g_live_count;
+  // Newest first. An older live instance is asked only when the newer ones do not offer the name (an extension
+  // that only that one enabled).
+  for(unsigned i = live; i > 0 && p == NULL; --i)
+    p = vk_icdGetInstanceProcAddr(g_live[i - 1], name);
+  if(live == 0)
+    // No instance: the driver answers the global entry points only, anything else stays NULL.
+    p = vk_icdGetInstanceProcAddr(VK_NULL_HANDLE, name);
+  pthread_mutex_unlock(&g_lock);
+
   if(p == NULL)
-    vkl_log("vkloader: %s unresolved - the driver does not export it", name);
+    vkl_log("vkloader: %s unresolved", name);
   return p;
 }
 
-// ---------------------------------------------------------------- the global entry points
+// ---------------------------------------------------------------- the hand-written entry points
 //
-// These three are hand-written because the generator cannot help with them: they are the ones the ICD answers
-// with a NULL instance, they are called BEFORE any instance exists, and vkCreateInstance additionally has to
-// record the handle every later resolve depends on. Everything else is in vkthunks.c and is generated.
+// These are hand-written because the generated thunks cannot do their job: the global ones are answered with a NULL
+// instance and are called BEFORE any instance exists, and vkCreateInstance / vkDestroyInstance maintain the table
+// every later resolve depends on. Everything else is in vkthunks.c and is generated; its weak vkDestroyInstance
+// loses to the definition below.
 
 VKAPI_ATTR VkResult VKAPI_CALL
 vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo, const VkAllocationCallbacks *pAllocator,
@@ -100,14 +144,67 @@ vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo, const VkAllocationCall
   if(r != VK_SUCCESS)
     return r;
 
-  ++g_instances;
-  if(g_instances > 1)
-    // Not fatal: the second instance works, and only calls made through the pointers this file caches would go
-    // to the first. Said out loud because it is a limit rather than a bug, and a silent one would be a bug.
-    vkl_log("vkloader: instance #%s created - later resolves still use the first", "2+");
-  else
-    g_instance = *pInstance;
+  pthread_mutex_lock(&g_lock);
+  const bool tracked = g_live_count < VKL_MAX_INSTANCES;
+  if(tracked) {
+    g_live[g_live_count++] = *pInstance;
+    ++g_created;
+    }
+  const unsigned live = g_live_count, created = g_created;
+  pthread_mutex_unlock(&g_lock);
+
+  if(!tracked) {
+    // An instance that cannot be tracked could not be destroyed through this file either: give it back now.
+    PFN_vkDestroyInstance destroy =
+      (PFN_vkDestroyInstance)vk_icdGetInstanceProcAddr(*pInstance, "vkDestroyInstance");
+    if(destroy == NULL)
+      vkl_missing("vkDestroyInstance");
+    destroy(*pInstance, pAllocator);
+    *pInstance = VK_NULL_HANDLE;
+    vkl_log("vkloader: %s refused - too many live instances", "vkCreateInstance");
+    return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+  // Silent for the first instance, as before: the log file is only created when there is something to say.
+  if(created > 1) {
+    char what[96];
+    snprintf(what, sizeof(what), "#%u created, %u live", created, live);
+    vkl_log("vkloader: instance %s", what);
+    }
   return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *pAllocator)
+{
+  if(instance == VK_NULL_HANDLE)
+    return;
+
+  // Out of the table BEFORE the driver frees it: from here on no resolve can reach the handle.
+  bool tracked = false;
+  pthread_mutex_lock(&g_lock);
+  for(unsigned i = 0; i < g_live_count; ++i) {
+    if(g_live[i] != instance)
+      continue;
+    for(unsigned j = i + 1; j < g_live_count; ++j)
+      g_live[j - 1] = g_live[j];
+    g_live[--g_live_count] = VK_NULL_HANDLE;
+    tracked = true;
+    break;
+    }
+  pthread_mutex_unlock(&g_lock);
+
+  if(!tracked) {
+    // Destroyed before, or never created here: handing it to the driver could touch freed memory.
+    vkl_log("vkloader: %s ignored - not a live instance", "vkDestroyInstance");
+    return;
+    }
+
+  // Looked up through the instance being destroyed, which is still valid and now private to this call.
+  PFN_vkDestroyInstance pfn = (PFN_vkDestroyInstance)vk_icdGetInstanceProcAddr(instance, "vkDestroyInstance");
+  if(pfn == NULL)
+    vkl_missing("vkDestroyInstance");
+  pfn(instance, pAllocator);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL

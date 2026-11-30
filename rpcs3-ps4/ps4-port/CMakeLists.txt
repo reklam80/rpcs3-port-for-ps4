@@ -523,6 +523,34 @@ if(NOT EXISTS "${RPCS3_PS4_PORTING_KIT}/vkloader/CMakeLists.txt")
 endif()
 add_subdirectory("${RPCS3_PS4_PORTING_KIT}/vkloader" "${CMAKE_CURRENT_BINARY_DIR}/ps4-vkloader")
 
+# Modified 2026-11 (fix/vulkan-instance-lifecycle): the kit's vkloader.c looks every later name up through the first
+# VkInstance, also after it was destroyed. vkloader/vkloader.c replaces it (the generated thunks and the header stay
+# the kit's). The hash is of the kit file the copy was made from, line endings normalized: a different kit file stops
+# the configure, so that its changes are looked at before the copy goes on replacing it.
+set(_ps4_kit_vkloader_expected a086264f9150eaffdccb20d9c3bfb277e2036b8a821877b8238264f1c2db64c3)
+file(READ "${RPCS3_PS4_PORTING_KIT}/vkloader/vkloader.c" _ps4_kit_vkloader_text)
+string(REPLACE "\r\n" "\n" _ps4_kit_vkloader_text "${_ps4_kit_vkloader_text}")
+string(SHA256 _ps4_kit_vkloader_hash "${_ps4_kit_vkloader_text}")
+if(NOT _ps4_kit_vkloader_hash STREQUAL _ps4_kit_vkloader_expected)
+    message(FATAL_ERROR "orbis-porting-kit vkloader.c changed (SHA-256 ${_ps4_kit_vkloader_hash}); "
+        "review ps4-port/vkloader/vkloader.c against it")
+endif()
+get_target_property(_ps4_vkloader_sources ps4-vkloader SOURCES)
+set(_ps4_vkloader_fixed_sources)
+set(_ps4_vkloader_replaced 0)
+foreach(_ps4_vkloader_source IN LISTS _ps4_vkloader_sources)
+    if(_ps4_vkloader_source MATCHES "(^|[/\\\\])vkloader[.]c$")
+        list(APPEND _ps4_vkloader_fixed_sources "${CMAKE_CURRENT_SOURCE_DIR}/vkloader/vkloader.c")
+        math(EXPR _ps4_vkloader_replaced "${_ps4_vkloader_replaced} + 1")
+    else()
+        list(APPEND _ps4_vkloader_fixed_sources "${_ps4_vkloader_source}")
+    endif()
+endforeach()
+if(NOT _ps4_vkloader_replaced EQUAL 1)
+    message(FATAL_ERROR "Expected exactly one vkloader.c in ps4-vkloader, found ${_ps4_vkloader_replaced}")
+endif()
+set_property(TARGET ps4-vkloader PROPERTY SOURCES "${_ps4_vkloader_fixed_sources}")
+
 # Mesa's dispatch tables refer to many entry points weakly. Their object files
 # must all be retained. Standalone whole-archive flags in the external loader
 # are de-duplicated by CMake with the compatibility runtime's flags, leaving
